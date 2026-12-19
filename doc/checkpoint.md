@@ -370,6 +370,14 @@ afterwards.
      code; RESUME, RTE's hand-back, STOP and RESET; and NOP, which PRM 4 makes
      wait. The level of an interrupt being taken is in the frame (+$08 bits
      12:10), so the interrupt entry needs no wait and may be M like any other.
+   - **Every microword that writes the status register waits too.** The frame
+     stacks SR as M finds it, and a kernel reads S there to tell a user fault
+     from its own. If S, M or the mask could change between the write and its
+     fault, a user write would be stacked with the supervisor SR of the next
+     instruction's TRAP (SunOS 4.1.1 took it for a kernel fault and panicked),
+     or a supervisor write with the user SR a MOVE to SR had just put in. So
+     the write's fault is taken before the SR moves, with the SR it was issued
+     under. `core_split_tb` holds it.
      One more waits in the RTL: a microword about to take a prefetch fault --
      for its own posted write too -- so that the write, which came first,
      faults first; its write's fault is then an ordinary one on its own

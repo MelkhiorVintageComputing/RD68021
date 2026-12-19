@@ -1108,6 +1108,18 @@ def sync_reasons(f):
     # the read data of an EARLIER read: rdata_q is not in the frame.
     if reads_rdata(f) and f.get('bus') != 'READ':
         why.add('rdata')
+    # The status register. A posted write's bus error is taken at whatever
+    # microword is running when it arrives -- doc/checkpoint.md rule 9 -- and
+    # its frame stacks the status register as that microword finds it. A write
+    # still outstanding when S, M or the mask change would then be stacked with
+    # a status register that is not the one it was issued under: a user write
+    # that faults after the next instruction's TRAP has set S shows a
+    # supervisor fault, which a kernel takes for its own (SunOS 4.1.1 panicked
+    # on it), and a handler's write that faults after its RTE has restored a
+    # user SR the reverse. So a microword that writes SR waits for the posted
+    # writes first, and one that faults is taken before the SR moves.
+    if f.get('dst') == 'SR':
+        why.add('status register')
     return why
 
 

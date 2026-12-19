@@ -2534,3 +2534,38 @@ cache invalidated), a double bus fault restarted by the pin, STOP restarted by
 it, faults during reset exception processing, and the RESET instruction, whose
 own pulse resets nothing while an external RESET outlasting it by ten clocks
 does. Both harnesses now wire the pin open drain.
+
+## Post-M13 · A posted write's bus error could stack the next instruction's supervisor SR
+
+**What:** a write is posted (`doc/checkpoint.md` rule 9): its instruction ends
+when the bus unit takes it, and a bus error on it is taken at whatever microword
+is running when it arrives, with the status register as that microword finds
+it. A user `MOVE.L` straddling two pages followed by `TRAP #0` let the trap's
+exception processing start while the write's second half was still on the bus.
+When that half faulted after the trap had set S, the bus error frame stacked
+the trap's supervisor SR ($2700) with the user write's PC, SSW and address. A
+kernel decides from the stacked SR whether a fault came from user mode: SunOS
+4.1.1 took a copy-on-write fault for a kernel bus error at a user address and
+panicked (Sun's XGL demos, on a Sun-3/60 replica at 40 MHz). Whether the fault
+landed before or after the SR changed was a matter of bus timing, so the same
+program could pass at one memory speed and fail at another.
+
+**Found by:** downstream, Sun-3_FPGA
+(`RD68021-fault-during-RTE-rerun-stacks-supervisor-SR.md`). Its report
+attributed the supervisor SR to the RTE's rerun of the first half; the rerun
+is not involved -- the second half's fault comes during the next instruction's
+TRAP, which is where the frame's PC points. Reproduced here by
+`core_split_tb`: SR $2700 for the second fault with both pages protected, and
+for the only fault with just the second page protected.
+
+**Fixed by:** `mark_sync` in `tools/ucode/assemble.py`: a microword that writes
+SR waits for the posted writes before it (22 more microwords wait: the exception
+entries, the interrupt entry, RTE's restore, MOVE/ANDI/ORI/EORI to SR, the
+coprocessor's). A write that faults is then taken before the SR moves, with the
+SR it was issued under; the waiting microword has committed nothing and RTE
+re-executes it.
+
+**Stops it coming back:** `core_split_tb`, a long written and a long read
+straddling two protected pages, both pages and the second only, checking every
+frame's stacked SR is the user's; and a supervisor write still posted when a
+MOVE to SR drops to user mode, which must fault with the supervisor SR.
